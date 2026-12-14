@@ -58,6 +58,14 @@ def score(records, peers=()):
     weight = (abs(ref) + abs(alt)) / 2
     changed = [r.get("channel_input_changed") for r in records]
     summary["n_changed_inputs"] = sum(changed) if None not in changed else None
+    active = {r["window_pair"]:float(value) for r,value in zip(records,d)
+              if r.get("channel_input_changed") and r.get("window_pair") is not None}
+    vals = np.array(list(active.values()))
+    known = None not in pairs and None not in changed
+    summary["unique_changed_inputs"] = len(vals) if known else None
+    summary["unique_changed_zeros"] = int(sum(vals==0)) if known else None
+    summary["unique_changed_mad"] = float(np.median(abs(deviations(vals)))) if known and len(vals) else None
+    summary["distinct_deltas"] = len(set(d))
     rows = [dict(info, channel_input_changed=changed[i], pair_mean_abs_energy=float(weight[i]),
                  construct_id=r.get("construct_id", str(i)), window_pair=r.get("window_pair"),
                  ref_energy=float(ref[i]), alt_energy=float(alt[i]), ref_rank=float(rr[i]),
@@ -214,6 +222,7 @@ def sample_block(s, rows, idx):
              f'<p>Из {n} конструктов энергия снизилась у {s["n_lower"]}, осталась прежней у {s["n_equal"]}, выросла у {s["n_higher"]}.</p>',
              f'<p>Аннотация SNV по rCRS — {fmt(s["consequence"])} {fmt(s["codon_changes"] or "")}. Изменился вход канала у {fmt(s["n_changed_inputs"])} из {n} конструктов.</p>',
              f'<p>Максимум |W| равен {fmt(s["max_abs_weighted_delta"])} (ккал/моль)². W = ΔG × (|REF| + |ALT|) / 2. Знак показывает направление изменения. В CSV приведены оба множителя и W для каждого конструкта.</p>',
+             f'<p>Различных ΔG по всем строкам — {s["distinct_deltas"]}. После отбора изменённых входов и удаления повторов осталось {fmt(s["unique_changed_inputs"])} пар, у {fmt(s["unique_changed_zeros"])} из них ΔG = 0. MAD на этой подвыборке — {fmt(s["unique_changed_mad"])} ккал/моль. Z по-прежнему рассчитан по полной выборке, когда доступна оценка разброса.</p>',
              '<h4>Какой результат ищем?</h4><p>В каждой строке свой критерий. Нажми на число конструктов, чтобы увидеть все пары, достигшие указанного значения. При отборе по модулю учитываются оба знака.</p>',
              '<div class="scroll"><table><thead><tr><th>Критерий</th><th>Значение</th><th>Число конструктов</th></tr></thead><tbody>']
     for key, name, unit in (("ref_energy","Самая низкая энергия REF","ккал/моль"),

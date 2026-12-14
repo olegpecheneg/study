@@ -83,7 +83,18 @@ def compare(run, reference, sample):
                 inputs = [r[f"SequenceWindow{i}"] for r in (original[key], detail)
                           for i in (start, start+1)] if original else []
                 window_pair = sha256("|".join(inputs).encode()).hexdigest() if inputs else None
-                yield dict(**annotation, channel_input_changed=inputs[:2] != inputs[2:] if inputs else None,
+                topology = {}
+                if energy == "Energy" and "Duplex" in ref[key]:
+                    for side, data in (("ref", ref[key]), ("alt", alt[key])):
+                        topology[side+"_pairs_i"] = int(data["PairsI"])
+                        topology[side+"_pairs_d"] = int(data["PairsD"])
+                        topology[side+"_duplex"] = data["Duplex"]
+                    if "energy_ii_only" in ref[key]:
+                        for name in ("EnergyLeft", "EnergyRight", "energy_ii_only", "energy_dd_only"):
+                            for side, data in (("ref",ref[key]),("alt",alt[key])):
+                                topology[side+"_"+name] = float(data[name])
+                            topology["delta_"+name] = round(topology["alt_"+name]-topology["ref_"+name], 12)
+                yield dict(**topology, **annotation, channel_input_changed=inputs[:2] != inputs[2:] if inputs else None,
                            window_pair=window_pair, construct_id=relative + key, individual_id=sample, energy_type=energy,
                            ref_energy=x, alt_energy=y, center_position=int(detail["CenterPosition"]),
                            alleles={str(k): substitutions[k] for k in positions if k in substitutions},
@@ -105,12 +116,21 @@ def report(run):
     (run / "report/plotly.min.js").write_text(get_plotlyjs(), encoding="utf8")
     summary = {}
     totals = []
+    contacts = []
     for sample in manifest["samples"]:
         if not re.fullmatch(r"[a-zA-Z0-9_]+", sample):
             raise ValueError(f"Invalid ID {sample}")
         points = list(compare(run, reference, sample))
         if not points:
             raise ValueError(f"No variant-bearing constructs for {sample} in {reference}")
+        if manifest.get("model") == "oriented":
+            fields = ("individual_id", "construct_id", "ref_energy", "alt_energy",
+                      "ref_pairs_i", "ref_pairs_d", "alt_pairs_i", "alt_pairs_d",
+                      "ref_duplex", "alt_duplex")
+            if any("ref_energy_ii_only" in p for p in points):
+                fields += tuple(side+"_"+name for name in ("EnergyLeft","EnergyRight","energy_ii_only","energy_dd_only")
+                                for side in ("ref","alt","delta"))
+            contacts.extend({k: p[k] for k in fields} for p in points if p["energy_type"]=="Energy")
         folder = run / "report" / sample
         folder.mkdir(parents=True, exist_ok=True)
         totals.extend(export_sample(folder, sample, points, ENERGIES))
@@ -127,5 +147,23 @@ def report(run):
     from .aggregate_plots import aggregate
     aggregate(run / "report", summary)
     write_summary(run / "report", totals, ENERGIES)
+    if contacts:
+        with (run / "report/contacts.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(contacts)
+        index = run / "report/index.html"
+        from html import escape
+        parameters = escape(manifest.get("parameters", "RNA Turner 2004"))
+        temperature = float(manifest.get("temperature_c", 37))
+        label = f"""<section><h2>Спаривание в объединённом канале</h2>
+<p>Модель oriented · {parameters} · {temperature:g} °C. Разрешены контакты плеч 2–3 (I) и 1–4 (D).
+Достаточно одного типа взаимодействия. Для каждого конструкта приведён один оптимальный дуплекс.</p>
+<p><a href="contacts.csv">Скачать пары оснований и структуры REF и ALT для затронутых конструктов</a></p></section>"""
+        if "ref_energy_ii_only" in fields:
+            label += """<p>В contacts.csv EnergyLeft и EnergyRight рассчитаны на отдельных окнах II и DD.
+Минимумы energy_ii_only и energy_dd_only сохраняют границу с NNN в объединённом дуплексе.
+Префиксы ref, alt и delta обозначают REF, ALT и ALT − REF в ккал/моль.</p>"""
+        index.write_text(index.read_text().replace("</h1>", "</h1>"+label, 1))
     (run / "report/summary.json").write_text(json.dumps(summary, indent=2))
     print("Paired constructs:", summary)
