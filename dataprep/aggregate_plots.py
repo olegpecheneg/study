@@ -76,14 +76,14 @@ def display(x):
     return "—" if x is None else escape(f"{x:.5g}" if isinstance(x, float) else str(x))
 
 
-def distributions(data, output):
+def distributions(data, output, names=None):
     rows = []
     sections = []
     for channel, samples in data.items():
         sections.append(f"<h2>{channel}</h2>")
         for label, pairs in zip(LEVELS, levels(samples)):
             ref, alt = pairs.T
-            diff = alt - ref
+            diff = np.round(alt - ref, 12)
             p = None
             if len(diff) >= 10 and np.any(diff):
                 p = float(stats.wilcoxon(diff).pvalue)
@@ -94,24 +94,38 @@ def distributions(data, output):
                 row = dict(channel=channel, level=label, series=name, **describe(x))
                 row["paired_Wilcoxon_p"] = p if i == 3 else None
                 rows.append(row)
-                counts, edges = np.histogram(x, bins=min(70, max(1, int(np.sqrt(len(x))))))
-                fig.add_bar(x=(edges[:-1]+edges[1:])/2, y=counts, width=np.diff(edges),
-                            marker_color=color, row=1, col=i)
                 values, freq = np.unique(x, return_counts=True)
-                fig.add_scatter(x=values, y=freq.cumsum()/len(x), mode="lines+markers",
-                                line_shape="hv", line_color=color, row=2, col=i)
-            fig.update_yaxes(title_text="Count", row=1, col=1)
-            fig.update_yaxes(title_text="Empirical CDF", row=2, col=1)
-            fig.update_yaxes(range=[0, 1.05], row=2)
-            fig.update_layout(height=450, template="plotly_white", showlegend=False,
-                              margin=dict(t=45, b=35, l=50, r=20))
-            sections += [f"<h3>{label} · n = {len(diff)}</h3>",
-                         fig.to_html(full_html=False, include_plotlyjs=False),
-                         "<table><tr><th>Statistic</th><th>REF</th><th>ALT</th><th>ALT − REF</th></tr>"]
+                if len(values) <= 12:
+                    fig.add_bar(x=[f"{v:.6g}" for v in values], y=freq, text=freq, textposition="auto",
+                                marker_color=color,row=1,col=i)
+                    fig.update_xaxes(type="category",row=1,col=i)
+                else:
+                    fig.add_histogram(x=x,nbinsx=min(70,int(np.sqrt(len(x)))+2),marker_color=color,row=1,col=i)
+                fig.add_scatter(x=np.r_[values[0],values],y=np.r_[0,freq.cumsum()/len(x)],mode="lines",
+                                line_shape="hv",line_color=color,row=2,col=i)
+            if label == "Sample means":
+                sections.append(f"<h3>Средние по образцам · {len(diff)} FASTA</h3><p>Одна строка на образец. Каждый конструкт входит в среднее своего образца. В этом разделе каждый образец весит одинаково.</p>")
+                sections.append("<div style='max-height:340px;overflow:auto'><table><tr><th>Образец</th><th>Пар</th><th>Среднее REF</th><th>Среднее ALT</th><th>Среднее ΔG</th></tr>")
+                for j, pair in enumerate(samples):
+                    name = escape(str(names[j])) if names else str(j+1)
+                    sections.append(f"<tr><th>{name}</th><td>{len(pair)}</td><td>{ref[j]:.5f}</td><td>{alt[j]:.5f}</td><td>{diff[j]:.5f}</td></tr>")
+                sections.append("</table></div>")
+            else:
+                sections.append(f"<h3>Все пары · {len(diff)} наблюдений</h3><p>Каждый конструкт имеет одинаковый вес. Образец с большим числом пар влияет сильнее.</p>")
+            if len(diff)>=10:
+                fig.update_yaxes(title_text="Число",row=1,col=1)
+                fig.update_yaxes(title_text="Доля ≤ x",row=2,col=1)
+                fig.update_yaxes(range=[-.03,1.05],row=2)
+                fig.update_xaxes(title_text="ккал/моль",row=2)
+                fig.update_layout(height=490,template="plotly_white",showlegend=False,margin=dict(t=45,b=55,l=60,r=20))
+                sections.append("<p>Вверху — число наблюдений по значениям или интервалам. Внизу — доля до выбранной энергии включительно.</p>"+fig.to_html(full_html=False,include_plotlyjs=False))
+            else:
+                sections.append("<p>Меньше 10 наблюдений. Индивидуальные значения приведены в таблице, гистограмма не строится.</p>")
+            sections.append("<details><summary>Описательная статистика и проверки</summary><table><tr><th>Показатель</th><th>REF</th><th>ALT</th><th>ALT − REF</th></tr>")
             for key in list(rows[start])[3:]:
                 cells = "".join(f"<td>{display(row[key])}</td>" for row in rows[start:])
                 sections.append(f"<tr><th>{key}</th>{cells}</tr>")
-            sections.append("</table>")
+            sections.append("</table></details>")
     with (output / "statistics.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
         writer.writeheader()
@@ -127,7 +141,9 @@ def aggregate(root, samples):
         stage = Path(temp)
         output = stage / "output"
         output.mkdir()
-        sections = distributions(data, output)
+        sections = distributions(data, output, list(samples))
+        from .robust import export
+        export(paths, output / "robust", CHANNELS)
         group = output / "group"
         if not notes:
             source = stage / "samples"
@@ -151,18 +167,16 @@ a{color:#00685e}h2{border-top:1px solid #aac;padding-top:1em}table{border-collap
 th,td{text-align:right;border-bottom:1px solid #dee5eb;padding:4px}th:first-child{text-align:left}
 ul{columns:2}li{break-inside:avoid}h3{margin-top:2rem;color:#005d58}</style>
 <a href="../index.html">All samples</a> · <a href="statistics.csv">CSV</a> · <a href="statistics.json">JSON</a>
-<h1>Energy distributions across samples</h1>
-<p>Energy in kcal/mol. Differences use ALT − REF. Construct pairs give more weight to samples with more matches.
-Sample means give each sample one vote. Each sample represents one variant only in single-substitution panels.</p>
-<p>SD uses the population denominator. AD is the Anderson–Darling normality test. Paired Wilcoxon and AD require
-at least ten observations here. Dashes indicate unavailable estimates. Overlapping constructs are dependent.
-Treat p-values as exploratory. Group test threshold: FDR 0.05.</p><h2>Cross-variant plots</h2>''']
+<p><a href="robust/index.html">Отдельные конструкты и ранги</a> · <a href="guide.html">Словарь всех показателей</a></p>
+<h1>Сравнение образцов</h1>
+<p>Энергии в ккал/моль. ΔG = ALT − REF. Каналы рассчитаны отдельно. Порог FDR для групповых графиков 0,05. Перекрытия окон ограничивают интерпретацию тестов.</p>
+<details><summary>Групповые графики и выгрузки · Manhattan, volcano, strip</summary>''']
         page.extend(f"<p>{escape(note)}</p>" for note in notes)
         page.append("<ul>")
         for path in sorted(group.rglob("*")):
             if path.suffix in (".html", ".csv"):
                 page.append(f'<li><a href="{path.relative_to(output).as_posix()}">{path.parent.name} · {path.name}</a></li>')
-        page += ["</ul>", *sections]
+        page += ["</ul></details>", *sections]
         (output / "index.html").write_text("\n".join(page), encoding="utf8")
         target = root / "_cohort"
         if target.exists():
@@ -185,7 +199,7 @@ if __name__ == "__main__":
         parser.error("No master JSON files")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     values, _ = load_samples(files)
-    body = distributions(values, args.output_dir)
+    body = distributions(values, args.output_dir, [f.name.removesuffix('_master_data.json') for f in files])
     (args.output_dir / "plotly.min.js").write_text(get_plotlyjs(), encoding="utf8")
     (args.output_dir / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><script src="plotly.min.js"></script>' + "".join(body),

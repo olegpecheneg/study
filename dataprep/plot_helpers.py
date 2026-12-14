@@ -34,10 +34,10 @@ def add_diagonal_line(ax: Any, min_e: float, max_e: float) -> None:
 
 
 def add_outlier_zones(ax: Any, x: np.ndarray, mean_diff: float, std_diff: float, min_e: float, max_e: float) -> None:
-    line_upper = x - (mean_diff + 2 * std_diff)
-    line_lower = x - (mean_diff - 2 * std_diff)
-    ax.fill_between(x, min_e, line_upper, color='red', alpha=0.1, label='Верхние выбросы (+2std)')
-    ax.fill_between(x, line_lower, max_e, color='green', alpha=0.1, label='Нижние выбросы (-2std)')
+    line_upper = x + (mean_diff + 2 * std_diff)
+    line_lower = x + (mean_diff - 2 * std_diff)
+    ax.fill_between(x, line_upper, max_e, color="green", alpha=0.1, label='Верхние выбросы (+2std)')
+    ax.fill_between(x, min_e, line_lower, color="red", alpha=0.1, label='Нижние выбросы (-2std)')
 
 
 def create_legend_elements(snp_colors: Dict[int, Tuple[float, float, float]]) -> List[Line2D]:

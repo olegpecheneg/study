@@ -73,9 +73,9 @@ def write_summary(root, rows, energies):
     fig.update_layout(template="plotly_white", yaxis_title="Mean ALT − REF (kcal/mol)", xaxis_type="category")
     page = ['<!doctype html><meta charset="utf-8"><title>DIID | Energy comparisons</title>',
             '<style>body{font:16px/1.5 system-ui;color:#162c3c;max-width:1180px;margin:3rem auto;padding:0 2rem}table{border-collapse:collapse;width:100%}td,th{padding:.6rem;text-align:left;border-bottom:1px solid #ccd8dc}a{color:#00685e}</style>',
-            '<h1>DIID energy comparisons</h1><p><a href="_cohort/index.html">Cohort distributions, statistics and cross-variant plots</a></p><p>Mean changes across matched constructs. Negative values indicate lower calculated energy for ALT. Individual distribution reports and outlier tables use REF − ALT.</p>',
+            '<h1>DIID · Энергии конструкций</h1><p><a href="_cohort/guide.html">Как читать каждый показатель</a></p><p><a href="_cohort/robust/index.html">Энергии, изменения и ранги по конструктам</a></p><p><a href="_cohort/index.html">Распределения и сравнение образцов</a></p><p>По вертикали — среднее ΔG = ALT − REF, ккал/моль. Отрицательные значения означают снижение энергии.</p>',
             fig.to_html(full_html=False, include_plotlyjs="plotly.min.js"),
-            '<p><a href="summary.csv">Download summary CSV</a> · Select a scatter point for construct details. Distribution reports require at least ten paired observations.</p>',
+            '<p><a href="summary.csv">Сводка CSV</a> · Нажми точку на диаграмме для просмотра конструкта. Распределения строятся от 10 пар.</p>',
             '<table><tr><th>Sample</th><th>Energy</th><th>Pairs</th><th>Mean ALT − REF</th><th>Scatter</th><th>Distributions</th></tr>']
     for row in rows:
         sample, energy = row["sample"], row["energy"]

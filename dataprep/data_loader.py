@@ -26,7 +26,7 @@ def extract_energy_data_from_master_json(master_json_path: str):
             alt_val = float(entry.get('alt_energy', 0))
             energy_types_data[energy_type]['ref'].append(ref_val)
             energy_types_data[energy_type]['alt'].append(alt_val)
-            energy_types_data[energy_type]['diff'].append(ref_val - alt_val)
+            energy_types_data[energy_type]['diff'].append(round(alt_val - ref_val, 12))
         except (ValueError, TypeError):
             continue
     

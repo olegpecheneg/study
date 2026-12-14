@@ -1,4 +1,5 @@
 """Pair upstream results by construct ID within a center, independent of row order."""
+from hashlib import sha256
 import csv
 import json
 import math
@@ -47,11 +48,19 @@ def compare(run, reference, sample):
             variants.add(pos)
             if record[1] == "S":
                 substitutions[pos] = [sequence[pos-1], record[2]]
+    from .mt_coding import annotate, reference_ok
+    annotation = dict(consequence="unclassified", coding_genes="", codon_changes="")
+    if len(variants) == len(substitutions) == 1 and reference_ok(sequence):
+        pos, (before, after) = next(iter(substitutions.items()))
+        if after in set("ACGT") and before != after:
+            annotation = annotate(sequence, pos, before, after)
     for path in centers:
         base = relative + path.name.removeprefix(reference).removesuffix("-EF.csv")
         ref = rows(path, reference)
         alt = rows(alt_dir / f"{base}-EF.csv", relative)
         details = rows(run / "Constructs" / relative / f"{base}-CF.csv", relative)
+        ref_file = run / "Constructs" / reference / path.name.replace("-EF.csv", "-CF.csv")
+        original = rows(ref_file, reference) if ref_file.exists() else {}
         scores = run / "Fragility" / relative / f"{base}-FF.csv"
         with scores.open() as stream:
             score_rows = list(csv.DictReader(stream))
@@ -70,7 +79,12 @@ def compare(run, reference, sample):
                 x, y = float(ref[key][energy]), float(alt[key][energy])
                 if not math.isfinite(x) or not math.isfinite(y):
                     raise ValueError(f"Nonfinite energy in {base}")
-                yield dict(construct_id=relative + key, individual_id=sample, energy_type=energy,
+                start = {"EnergyLeft": 1, "EnergyRight": 3, "Energy": 5}[energy]
+                inputs = [r[f"SequenceWindow{i}"] for r in (original[key], detail)
+                          for i in (start, start+1)] if original else []
+                window_pair = sha256("|".join(inputs).encode()).hexdigest() if inputs else None
+                yield dict(**annotation, channel_input_changed=inputs[:2] != inputs[2:] if inputs else None,
+                           window_pair=window_pair, construct_id=relative + key, individual_id=sample, energy_type=energy,
                            ref_energy=x, alt_energy=y, center_position=int(detail["CenterPosition"]),
                            alleles={str(k): substitutions[k] for k in positions if k in substitutions},
                            ref_allele=pair[0], alt_allele=pair[1], variant_count=len(variants),

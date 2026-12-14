@@ -73,7 +73,7 @@ def calculate_z_score_p_value(diffs: np.ndarray):
     # Для нормального распределения: σ = MAD / 0.6745
     # Это делает Z-scores сопоставимыми с классическими
     if mad == 0:
-        mad = 1e-10  # защита от деления на 0
+        return (np.full(len(diffs), np.nan), np.full(len(diffs), np.nan))
     
     robust_std = mad / 0.6745
     
@@ -81,7 +81,7 @@ def calculate_z_score_p_value(diffs: np.ndarray):
     z_robust = (diffs - median) / robust_std
     
     # P-values (все еще из нормального распределения, но данные устойчивее)
-    p_values = 2 * (1 - norm.cdf(np.abs(z_robust)))
+    p_values = 2 * norm.sf(np.abs(z_robust))
     
     return z_robust, p_values
 
@@ -184,6 +184,9 @@ def fit_gpd_to_left_tail(energies: np.ndarray, threshold_percentile: float = 5):
                 'exceedances_count': len(exceedances)
             }
         
+        if np.ptp(exceedances) == 0:
+            return dict(error="Все превышения одинаковы", threshold=float(threshold),
+                        exceedances_count=len(exceedances))
         params = genpareto.fit(exceedances, floc=0)
         shape, loc, scale = params
         
@@ -230,6 +233,9 @@ def fit_gpd_to_tail(energies: np.ndarray, threshold_percentile: float = 95):
                 'exceedances_count': len(exceedances)
             }
         
+        if np.ptp(exceedances) == 0:
+            return dict(error="Все превышения одинаковы", threshold=float(threshold),
+                        exceedances_count=len(exceedances))
         params = genpareto.fit(exceedances, floc=0)
         shape, loc, scale = params
         
@@ -268,7 +274,7 @@ def calculate_survival_and_cdf(energies: np.ndarray):
     n = len(sorted_energies)
     
     # Эмпирическая CDF
-    cdf = np.arange(1, n + 1) / n
+    cdf = np.searchsorted(sorted_energies, sorted_energies, side="right") / n
     
     # Функция выживания
     survival = 1 - cdf
@@ -294,10 +300,13 @@ def calculate_wilcoxon_test(ref_energies: np.ndarray, alt_energies: np.ndarray):
     
     try:
         # 1. Wilcoxon signed-rank test (основной тест)
-        stat, p_value = wilcoxon(ref_energies, alt_energies)
+        d = np.round(alt_energies - ref_energies, 12)
+        if not np.any(d):
+            return {"error": "Все парные разности равны нулю"}
+        stat, p_value = wilcoxon(d, alternative="two-sided")
         
         # 2. Разности между парами
-        differences = ref_energies - alt_energies
+        differences = d
         
         # 3. Абсолютные разности для расчета рангов
         abs_differences = np.abs(differences)
@@ -352,7 +361,7 @@ def calculate_wilcoxon_test(ref_energies: np.ndarray, alt_energies: np.ndarray):
             'alt_median': float(np.median(alt_energies)),
             
             # Интерпретация
-            'ref_vs_alt': 'ref > alt в среднем' if mean_diff > 0 else 'ref < alt в среднем',
+            'ref_vs_alt': 'ref > alt в среднем' if mean_diff < 0 else ('ref < alt в среднем' if mean_diff > 0 else 'ref = alt в среднем'),
             'is_significant': bool(p_value < 0.05)  # Явно преобразуем в bool
         }
         

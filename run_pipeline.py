@@ -20,6 +20,7 @@ def main():
             source = cmd.add_mutually_exclusive_group()
             source.add_argument("--csv", type=Path)
             source.add_argument("--excel", type=Path)
+            cmd.add_argument("--synonymous-only", action="store_true", help="Require unchanged amino acid in every overlapping CDS")
             cmd.add_argument("--fdr", type=float)
             cmd.add_argument("--positions")
             cmd.add_argument("--trait")
@@ -67,11 +68,11 @@ def main():
                                        trait_filter=args.trait, fdr_threshold=args.fdr)
                 if data.empty:
                     parser.error("No variants selected from workbook")
-                generate_csv(csv_path, args.output, args.region, args.run_id, bounds, exclude)
+                generate_csv(csv_path, args.output, args.region, args.run_id, bounds, exclude, synonymous_only=args.synonymous_only)
         else:
             if any(x is not None for x in (args.fdr, args.positions, args.trait)):
                 parser.error("Filters require --excel")
-            generate_csv(args.csv or ROOT / "snv_csv/snvs.csv", args.output, args.region, args.run_id, bounds, exclude)
+            generate_csv(args.csv or ROOT / "snv_csv/snvs.csv", args.output, args.region, args.run_id, bounds, exclude, synonymous_only=args.synonymous_only, unordered=args.csv is None)
     elif args.command == "full":
         wrapper = ROOT.parent / "pipeline.py"
         if not wrapper.is_file():

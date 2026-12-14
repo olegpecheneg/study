@@ -52,10 +52,10 @@ def write_outlier_stats(outliers_stats: Dict[str, Dict[str, Any]], output_dir: s
             for energy_type, stats in outliers_stats.items():
                 f.write(f"{energy_type}:\n")
                 f.write(f"  Всего точек: {stats['total_points']}\n")
-                f.write(f"  Средняя разница (ref - alt): {stats['mean_diff']:.4f}\n")
+                f.write(f"  Средняя разница (alt - ref): {stats['mean_diff']:.4f}\n")
                 f.write(f"  Стандартное отклонение: {stats['std_diff']:.4f}\n")
-                f.write(f"  Верхние выбросы (> +2std): {stats['upper_outliers']} ({stats['upper_outliers']/stats['total_points']*100:.2f}%)\n")
-                f.write(f"  Нижние выбросы (< -2std): {stats['lower_outliers']} ({stats['lower_outliers']/stats['total_points']*100:.2f}%)\n")
+                f.write(f"  Верхние выбросы (> среднего + 2std): {stats['upper_outliers']} ({stats['upper_outliers']/stats['total_points']*100:.2f}%)\n")
+                f.write(f"  Нижние выбросы (< среднего - 2std): {stats['lower_outliers']} ({stats['lower_outliers']/stats['total_points']*100:.2f}%)\n")
                 f.write("\n")
         logger.info(f"Статистика сохранена: {stats_path}")
         return str(stats_path)

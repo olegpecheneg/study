@@ -54,10 +54,11 @@ except ImportError:
 
 # ----------------------------------------------------------------------
 MT_GENE_RANGES = {
+    "MT-RNR1": (648, 1601),
     'ND1': (3307, 4262), 'ND2': (4470, 5511), 'CO1': (5904, 7445),
     'CO2': (7586, 8269), 'ATP8': (8366, 8572), 'ATP6': (8527, 9207),
     'CO3': (9207, 9990), 'ND3': (10059, 10404), 'ND4L': (10470, 10766),
-    'ND4': (10760, 12141), 'ND5': (12337, 14148), 'ND6': (14149, 14673),
+    'ND4': (10760, 12137), 'ND5': (12337, 14148), 'ND6': (14149, 14673),
     'CYB': (14747, 15887),
 }
 def infer_mt_gene(pos):
@@ -115,7 +116,8 @@ def collect_data_and_compute_pvalues(json_files: List[Path], test='wilcoxon', fd
                 continue
             try:
                 if test == 'wilcoxon':
-                    _, pval = wilcoxon(ref, alt)
+                    diff = np.round(alt - ref, 12)
+                    pval = wilcoxon(diff, alternative="two-sided").pvalue if np.any(diff) else 1.0
                 elif test == 'ttest':
                     _, pval = ttest_rel(ref, alt)
                 else:
@@ -139,8 +141,8 @@ def collect_data_and_compute_pvalues(json_files: List[Path], test='wilcoxon', fd
         reject, qvals = apply_fdr(df['p_value'].values, alpha=fdr_alpha)
         df['fdr_qvalue'] = qvals
         df['significant'] = reject
-        df['neg_log10_p'] = -np.log10(df['p_value'])
-        df['neg_log10_q'] = -np.log10(df['fdr_qvalue']).replace([np.inf, -np.inf], 0)
+        df['neg_log10_p'] = -np.log10(df["p_value"].clip(lower=np.finfo(float).tiny))
+        df['neg_log10_q'] = -np.log10(df["fdr_qvalue"].clip(lower=np.finfo(float).tiny))
         results[etype] = df
     return results
 
@@ -190,17 +192,18 @@ def create_strip_plot(diff_df: pd.DataFrame, pval_df: pd.DataFrame, energy_type:
         logger.error(f"В pval_df нет колонки 'position'. Столбцы: {pval_df.columns}")
         return px.scatter(title="Ошибка: нет колонки position")
     merged = diff_df.merge(pval_df[['position', 'significant', 'mean_diff', 'neg_log10_p']], on='position', how='left')
-    color_map = {True: 'red', False: 'gray'}
-    fig = px.scatter(
-        merged, x='position', y='diff', color='significant',
-        color_discrete_map=color_map,
-        hover_data={'position': True, 'diff': ':.3f', 'gene': True, 'neg_log10_p': ':.2f', 'mean_diff': ':.3f'},
-        title=f"Strip plot: разности (alt - ref) – {energy_type}<br><sup>Красные точки: q < {fdr_alpha} (FDR).</sup>",
-        labels={'position': 'Позиция SNV', 'diff': 'Δ (alt-ref), ккал/моль'},
-        opacity=opacity
-    )
-    fig.update_traces(marker=dict(size=marker_size, line=dict(width=0)))
-    for _, row in pval_df.iterrows():
+    merged["diff"] = merged["diff"].round(12)
+    merged["count"] = merged.groupby(["position","diff"])["position"].transform("size")
+    merged = merged.drop_duplicates(["position","diff"]).copy()
+    merged["weight"] = np.sqrt(merged["count"]) + 1
+    fig = px.scatter(merged, x="position", y="diff", size="weight", size_max=16,
+                     color="significant", color_discrete_map={True:"#ad5226",False:"#116c72"},
+                     hover_data={"weight": False, "count":True, "gene": True, "mean_diff": ":.4g"},
+                     title=f"{energy_type} · совпадения объединены по позиции и ΔG<br><sup>Размер растёт с числом пар. Цвет отражает q &lt; {fdr_alpha} для позиции.</sup>",
+                     labels={"position":"Позиция SNV", "diff":"ΔG · ккал/моль", "count":"Конструктов",
+                             "significant":"Порог FDR"},opacity=.72)
+    fig.update_xaxes(tickmode="array",tickvals=merged.position.unique())
+    for _, row in pval_df.iterrows() if len(pval_df) < 20 else []:
         fig.add_annotation(
             x=row['position'], y=row['mean_diff'],
             text=f"μ={row['mean_diff']:.2f}",
@@ -213,8 +216,8 @@ def create_volcano_plot(pval_df: pd.DataFrame, energy_type: str, color_map: Dict
                         output_file: Path, fdr_alpha=0.001, effect_threshold=0.0,
                         marker_size=5, opacity=0.7, png=True):
     df = pval_df.copy()
-    df['neg_log10_p'] = -np.log10(df['p_value'])
-    df['neg_log10_q'] = -np.log10(df['fdr_qvalue']).replace([np.inf, -np.inf], 0)
+    df['neg_log10_p'] = -np.log10(df["p_value"].clip(lower=np.finfo(float).tiny))
+    df['neg_log10_q'] = -np.log10(df["fdr_qvalue"].clip(lower=np.finfo(float).tiny))
     df['color'] = df['position'].map(color_map).fillna('gray')
 
     sig = df[df['significant']]
@@ -223,7 +226,7 @@ def create_volcano_plot(pval_df: pd.DataFrame, energy_type: str, color_map: Dict
     fig = go.Figure()
     if not non_sig.empty:
         fig.add_trace(go.Scatter(
-            x=non_sig['mean_diff'], y=non_sig['neg_log10_p'],
+            x=non_sig['mean_diff'], y=non_sig['neg_log10_q'],
             mode='markers',
             marker=dict(color=non_sig['color'], size=marker_size, opacity=opacity, line=dict(width=0)),
             hovertext=non_sig.apply(lambda r: f"SNV {r['position']}<br>средняя разность={r['mean_diff']:.3f}<br>p-значение={r['p_value']:.2e}<br>скорректированное q={r['fdr_qvalue']:.2e}", axis=1),
@@ -232,26 +235,23 @@ def create_volcano_plot(pval_df: pd.DataFrame, energy_type: str, color_map: Dict
         ))
     if not sig.empty:
         fig.add_trace(go.Scatter(
-            x=sig['mean_diff'], y=sig['neg_log10_p'],
+            x=sig['mean_diff'], y=sig['neg_log10_q'],
             mode='markers',
             marker=dict(color=sig['color'], size=marker_size, opacity=0.9, line=dict(width=1.5, color='black')),
             hovertext=sig.apply(lambda r: f"SNV {r['position']}<br>средняя разность={r['mean_diff']:.3f}<br>p-значение={r['p_value']:.2e}<br>скорректированное q={r['fdr_qvalue']:.2e}", axis=1),
             hoverinfo='text',
             name=f'значимо (q<{fdr_alpha})'
         ))
-    fig.add_hline(y=-np.log10(0.05), line_dash='dash', line_color='blue', annotation_text='p = 0,05')
-    if df['significant'].any():
-        min_q_log = df[df['significant']]['neg_log10_q'].min()
-        fig.add_hline(y=min_q_log, line_dash='dot', line_color='red', annotation_text=f'FDR q = {fdr_alpha}')
+    fig.add_hline(y=-np.log10(fdr_alpha), line_dash="dot", line_color="red", annotation_text=f"FDR q = {fdr_alpha}")
     fig.add_vline(x=0, line_dash='dash', line_color='black', annotation_text='нет эффекта')
     if effect_threshold > 0:
         fig.add_vline(x=effect_threshold, line_dash='dash', line_color='green', annotation_text=f'+{effect_threshold}')
         fig.add_vline(x=-effect_threshold, line_dash='dash', line_color='green', annotation_text=f'-{effect_threshold}')
 
     fig.update_layout(
-        title=f"График «вулкан» – {energy_type}<br><sup>Цвет – SNV. Чёрная обводка: q < {fdr_alpha} (FDR).</sup>",
+        title=f"График «вулкан» – {energy_type}<br><sup>Выделены SNV с: q < {fdr_alpha} (FDR).</sup>",
         xaxis_title="Средняя разность (alt – ref), ккал/моль",
-        yaxis_title="-log₁₀(p-значение)",
+        yaxis_title="-log₁₀(q)",
         template='plotly_white', height=700, width=1000,
         legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1)
     )

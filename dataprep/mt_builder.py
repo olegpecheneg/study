@@ -10,6 +10,7 @@ from Bio import SeqIO
 from Bio.Seq import MutableSeq
 from Bio.SeqRecord import SeqRecord
 
+from .mt_coding import annotate, orient, reference_ok
 from .snv_filter import (
     filter_snv_by_fdr,
     filter_by_positions,
@@ -137,24 +138,13 @@ def _extract_alleles_from_dataframe(
     Returns:
         Кортеж (список референсных аллелей, список альтернативных аллелей).
     """
-    ref_alleles: List[str] = []
-    alt_alleles: List[str] = []
-    
-    for _, row in filtered_snv_df.iterrows():
-        alt_allele = row['Minor allele']
-        alt_alleles.append(alt_allele)
-        
-        if row['Allele1'] == alt_allele:
-            ref_alleles.append(row['Allele2'])
-        elif row['Allele2'] == alt_allele:
-            ref_alleles.append(row['Allele1'])
-        else:
-            raise ValueError(
-                f"Error at position {row['Position']}: "
-                f"Minor allele '{alt_allele}' does not match "
-                f"either Allele1 ({row['Allele1']}) or Allele2 ({row['Allele2']})"
-            )
-    
+    path = Path(__file__).resolve().parents[1] / "sequences/ref_seq/Homo_sapiens_assembly38.chrM.fasta"
+    seq = SeqIO.read(path, "fasta").seq
+    ref_alleles, alt_alleles = [], []
+    for pos,a,b in filtered_snv_df[["Position","Allele1","Allele2"]].itertuples(index=False,name=None):
+        ref,alt = orient(seq,pos,a,b)
+        ref_alleles.append(ref)
+        alt_alleles.append(alt)
     return ref_alleles, alt_alleles
 
 
@@ -363,10 +353,12 @@ def process_snvs(
     logger.info(f"Successfully created {successful_count} out of {len(snv_df)} sequences")
 
 
-def generate_csv(csv_path: Path, output: Path, region: str, run_id: int, bounds_filter=None, exclude=()) -> None:
+def generate_csv(csv_path: Path, output: Path, region: str, run_id: int, bounds_filter=None, exclude=(), synonymous_only=False, unordered=False) -> None:
     """Generate one FASTA per unique validated substitution. Keep a rejection log."""
     root = Path(__file__).resolve().parents[1]
     ref = SeqIO.read(root / "sequences/ref_seq/Homo_sapiens_assembly38.chrM.fasta", "fasta")
+    if not reference_ok(ref.seq):
+        raise ValueError("Annotation requires NC_012920.1")
     bounds = {"Short_Test": (10, 2000), "Full": (1, len(ref) + 1)}
     positions = range(*bounds[region])
     frame = pd.read_csv(csv_path)[["position", "ref_allele", "alt_allele"]].copy()
@@ -374,6 +366,10 @@ def generate_csv(csv_path: Path, output: Path, region: str, run_id: int, bounds_
         frame[col] = frame[col].str.upper()
         if not frame[col].isin(list("ACGT")).all():
             raise ValueError(f"Expected single bases in {col}")
+    if unordered:
+        alleles = [orient(ref.seq, p, a, b) for p,a,b in frame.itertuples(index=False,name=None)]
+        if alleles:
+            frame["ref_allele"], frame["alt_allele"] = zip(*alleles)
     if bounds_filter:
         frame = frame[frame.position.between(*bounds_filter)]
     keys = frame.position.astype(str) + frame.ref_allele + ">" + frame.alt_allele
@@ -386,11 +382,18 @@ def generate_csv(csv_path: Path, output: Path, region: str, run_id: int, bounds_
         name = f"test_individual_{run_id}_snv_{i}"
         if not isinstance(row["position"], int):
             raise ValueError("Expected integer positions")
+        p = row["position"]
+        annotation = dict(consequence="invalid_alleles", coding_genes="", codon_changes="")
+        if 1 <= p <= len(ref) and ref.seq[p-1] == row["ref_allele"] and row["ref_allele"] != row["alt_allele"]:
+            annotation = annotate(ref.seq, p, row["ref_allele"], row["alt_allele"])
+        if synonymous_only and annotation["consequence"] != "synonymous":
+            results.append(dict(row, **annotation, sample=name, written=False))
+            continue
         record = apply_single_snv(ref, row, output / f"{name}.csv", positions, i)
         if record is not None:
             record.id = name
             SeqIO.write(record, output / f"{name}.fasta", "fasta")
-        results.append(dict(row, sample=name, written=record is not None))
+        results.append(dict(row, **annotation, sample=name, written=record is not None))
     pd.DataFrame(results).to_csv(output / "generation.csv", index=False)
     count = sum(r["written"] for r in results)
     print(f"Generated {count} of {len(results)} unique variants. See {output}/generation.csv")

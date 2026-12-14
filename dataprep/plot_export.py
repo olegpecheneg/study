@@ -133,7 +133,7 @@ def plot_energy_comparison(ref_data: List[float], alt_data: List[float],
 
 
 def __calculate_outliers(ref_data: List[float], alt_data: List[float]):
-    diff = np.array(ref_data) - np.array(alt_data)
+    diff = np.round(np.array(alt_data) - np.array(ref_data), 12)
     mean_diff = np.mean(diff)
     std_diff = np.std(diff)
     upper_outliers = diff > mean_diff + 2 * std_diff

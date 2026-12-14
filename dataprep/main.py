@@ -88,7 +88,7 @@ def analyze_mutation_energy_distribution(master_json_path: str, output_dir: str,
                 if 'error' not in wilcoxon_results:
                     p_val = wilcoxon_results['wilcoxon_p_value']
                     mean_diff = wilcoxon_results['mean_difference']
-                    direction = "ref > alt" if mean_diff > 0 else "ref < alt"
+                    direction = wilcoxon_results["ref_vs_alt"]
                     significance = "ЗНАЧИМО" if p_val < 0.05 else "не значимо"
                     logger.info(f"    p = {p_val:.4f} ({significance})")
                     logger.info(f"    Средняя разность = {mean_diff:.3f} ({direction})")
@@ -216,7 +216,7 @@ def prepare_comparison_data(ref_json_path: str, alt_json_path: str, logger) -> D
                 continue
             ref_values = ref_values[:min_len]
             alt_values = alt_values[:min_len]
-            diff_values = [float(r) - float(a) for r, a in zip(ref_values, alt_values)]
+            diff_values = [round(float(a) - float(r),12) for r, a in zip(ref_values, alt_values)]
             new_energy_data[energy_type] = {
                 'ref': [float(v) for v in ref_values],
                 'alt': [float(v) for v in alt_values],
