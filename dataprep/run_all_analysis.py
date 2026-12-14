@@ -22,7 +22,7 @@ def run_script(script_path: Path, args_list: list, step_name: str) -> bool:
     except subprocess.CalledProcessError as e:
         logger.error(f"{step_name} упал с кодом {e.returncode}")
         logger.error(f"STDERR:\n{e.stderr}")
-        return False
+        raise
 
 def main():
     parser = argparse.ArgumentParser()
@@ -50,6 +50,21 @@ def main():
     volcano_script = script_dir / "volcano_and_strip.py"
     extreme_script = script_dir / "extreme_snvs_and_heatmap.py"
 
+    import json
+    ids = set()
+    for path in data_dir.rglob("*_master_data.json") if not args.no_recurse else data_dir.glob("*_master_data.json"):
+        records = json.loads(path.read_text())
+        if not records:
+            parser.error(f"No records in {path}")
+        sites = {r.get("snp") or r.get("position") for r in records}
+        if len(sites) != 1 or None in sites or any(r.get("variant_count", 1) != 1 for r in records):
+            parser.error(f"Group plots require one substitution per sample: {path}")
+        pos = sites.pop()
+        if pos in ids:
+            parser.error(f"Group plots require unique positions. Duplicate position {pos}")
+        ids.add(pos)
+    if not ids:
+        parser.error("No master JSON files")
     common_args = []
     if args.no_png:
         common_args.append("--no-png")

@@ -5,6 +5,7 @@
 Чёрная обводка: q < α И значение в крайнем 0.1% хвосте своего SNV.
 """
 
+import os
 import argparse
 import json
 import logging
@@ -152,7 +153,7 @@ def create_manhattan_plot(df: pd.DataFrame, energy_type: str, output_file: Path,
 
 def save_plot(fig, path, png=True):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pio.write_html(fig, str(path))
+    pio.write_html(fig, str(path), include_plotlyjs=os.environ.get("MITO_PLOTLY_JS", True))
     if png:
         try:
             pio.write_image(fig, str(path.with_suffix('.png')), scale=2)

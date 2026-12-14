@@ -4,6 +4,7 @@ Volcano plot + Strip plot для всех SNV по каждому типу эн�
 Статистика: парный тест (Wilcoxon) по всем конструктам, FDR коррекция с заданным alpha.
 """
 
+import os
 import argparse
 import json
 import logging
@@ -280,7 +281,7 @@ def create_boxplot_by_gene(pval_df: pd.DataFrame, energy_type: str, output_file:
 
 def save_plot(fig, path, png=True):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pio.write_html(fig, str(path))
+    pio.write_html(fig, str(path), include_plotlyjs=os.environ.get("MITO_PLOTLY_JS", True))
     if png:
         try:
             pio.write_image(fig, str(path.with_suffix('.png')), scale=2)

@@ -157,7 +157,7 @@ def create_interactive_analysis_plot(energy_type: str, data_type: str,
             text=f"R² = {r**2:.3f}<br>{normality_text}",
             showarrow=False,
             bgcolor="white",
-            bordercolor="red" if anderson_p < 0.05 else "green",
+            bordercolor="gray" if np.isnan(anderson_p) else "red" if anderson_p < 0.05 else "green",
             borderwidth=1,
             font=dict(size=10),
             row=2, col=1

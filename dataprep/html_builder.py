@@ -118,10 +118,15 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
             points_by_energy[energy_type].append(point)
     
     # Определяем individual_id из первого элемента
-    individual_id = all_points[0].get('construct_id', '').split('_')[-1] if all_points else 'unknown'
+    individual_id = master_path.stem.removesuffix("_master_data")
     
     generated_files = {}
-    snp_info = infer_snv_pair_for_master_json(master_json_path)
+    explicit = "alleles" in all_points[0]
+    pairs = {int(k): v for point in all_points for k, v in point.get("alleles", {}).items()}
+    snp_info = infer_snv_pair_for_master_json(master_json_path) if not explicit else None
+    if len(pairs) == 1:
+        pos, bases = next(iter(pairs.items()))
+        snp_info = (pos, *bases)
     master_position = None
     master_ref = None
     master_alt = None
@@ -135,7 +140,7 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
 
     # SNV map for per-point allele lookup (CSV + FASTA overrides)
     try:
-        snv_map = load_snv_nucleotide_data(None, None, None)
+        snv_map = pairs if explicit else load_snv_nucleotide_data(None, None, None)
     except Exception:
         snv_map = {}
     
@@ -158,7 +163,8 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
             ref_energies.append(float(point['ref_energy']))
             alt_energies.append(float(point['alt_energy']))
             
-            mutation_position = resolve_point_position(point, master_json_path)
+            transition_text = "N/A"
+            mutation_position = point["snp"] if explicit else resolve_point_position(point, master_json_path)
             if mutation_position is None:
                 mutation_position = master_position
             point['snp'] = mutation_position if mutation_position is not None else None
@@ -191,7 +197,6 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
             # Создание текста для hover
             outlier_status = point.get('outlier', 'Норма')
             gene_label = infer_mt_gene(mutation_position)
-            transition_text = master_mutation
             hover_text = (
                 f"Точка {idx}<br>"
                 f"Конструкт: {point.get('construct_id', 'N/A')}<br>"
@@ -323,7 +328,7 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
         
         .modal {{ display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.4); }}
         .modal-content {{ background-color: #fff; margin: 10% auto; padding: 18px; border-radius: 6px; width: 60%; max-width: 700px; max-height: 70vh; overflow-y: auto; box-shadow: 0 6px 18px rgba(0,0,0,0.16) }}
-        .close {{ color: #777; float: right; font-size: 22px; font-weight: bold; cursor: pointer; position: sticky; top: 0; background: white; padding: 0 4px; }}
+        .close {{ color: #777; float: right; font-size: 22px; font-weight: bold; cursor: pointer; position: sticky; z-index: 20; top: 0; background: white; padding: 0 4px; }}
         .close:hover {{ color: #111 }}
         a.result-link {{ color:#0366d6; cursor:pointer; text-decoration:underline }}
         </style>
@@ -624,12 +629,26 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
                        '<th style="padding:8px;border:1px solid #eee">Значение</th></tr>';
             for(var k in data){{
                 var v = data[k];
-                if(Array.isArray(v)) v = v.join(', ');
+                if(k === 'paired_energies') continue;
+                if(typeof v === 'object' && v !== null) v = JSON.stringify(v);
                 content += '<tr><td style="padding:8px;border:1px solid #eee;font-weight:bold">'+k+
                            '</td><td style="padding:8px;border:1px solid #eee">'+String(v)+'</td></tr>';
             }}
             content += '</table>';
             table.innerHTML = content;
+            if(data.paired_energies){{
+                const target = document.createElement('div');
+                target.id = 'constructEnergies';
+                table.prepend(target);
+                const series = Object.entries(data.paired_energies);
+                const trace = {{type:'scatter',mode:'markers+text',
+                    x:series.map(e=>e[1][0]),y:series.map(e=>e[1][1]),
+                    text:series.map(e=>e[0]),textposition:'top center',marker:{{size:10}}}};
+                modal.style.display = 'block';
+                Plotly.newPlot(target,[trace],{{height:320,title:{{text:'Construct energies'}},
+                    xaxis:{{title:{{text:'REF (kcal/mol)'}}}},yaxis:{{title:{{text:'ALT (kcal/mol)'}}}}}},
+                    {{displayModeBar:false,responsive:true}});
+            }}
             modal.style.display = 'block';
         }}
         
@@ -647,7 +666,7 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
             var csv = keys.join(',') + '\\n';
             for(var i=0; i<rows.length; i++){{
                 var vals = keys.map(function(k){{
-                    return '"'+String(rows[i][k]).replace(/"/g,'""')+'"';
+                    return '"'+(typeof rows[i][k]==='object' ? JSON.stringify(rows[i][k]) : String(rows[i][k])).replace(/"/g,'""')+'"';
                 }});
                 csv += vals.join(',') + '\\n';
             }}
@@ -765,26 +784,6 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
         </script>
         """
         
-        # Добавляем обработчик кликов
-        click_handler = """
-        <script>
-        document.addEventListener('DOMContentLoaded', function() {
-            var plot = document.getElementsByClassName('plotly-graph-div')[0];
-            if(plot) {
-                plot.on('plotly_click', function(data) {
-                    if(data.points && data.points[0]) {
-                        var idx = data.points[0].customdata;
-                        if(window.openModalByIndex) {
-                            window.openModalByIndex(idx);
-                        }
-                    }
-                });
-            }
-        });
-        </script>
-        """
-        
-        # Сохраняем HTML файл
         html_path = output_dir / f"{energy_type}_comparison_interactive.html"
         config = {
             'displayModeBar': True,
@@ -797,13 +796,13 @@ def generate_plotly_html_from_master_json(master_json_path: str, output_dir: Opt
             html_content = pio.to_html(
                 fig,
                 config=config,
-                include_plotlyjs='cdn',
+                include_plotlyjs='../plotly.min.js' if explicit and output_dir == master_path.parent else True,
                 full_html=True,
                 validate=True
             )
             
             # Вставляем JavaScript и данные перед закрывающим тегом body
-            html_content = html_content.replace('</body>', f'{modal_js}{click_handler}</body>')
+            html_content = html_content.replace('</body>', f'{modal_js}</body>')
             
             with open(html_path, 'w', encoding='utf-8') as f:
                 f.write(html_content)

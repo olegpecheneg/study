@@ -1,160 +1,38 @@
-# DataPreparing - SNV Generation and Analysis
+# DataPreparing
 
-Part of the MitoFragility pipeline. This module generates Single Nucleotide Variants (SNVs) from input FASTA files and performs statistical analysis.
+This Python package prepares mtDNA samples and analyzes paired energy measurements from [MitoFragilityScore](https://github.com/NathanFiorellino/MitoFragilityScore). The [parent workflow](https://github.com/olegpecheneg/mitofragility_pipeline) provides the Dockerfile and SLURM script. Use matching revisions of both repositories.
 
-## Quick Start
+## Local setup
 
-### 1. Setup Python Environment
+Run these commands from DataPreparing on Linux AMD64 with Python 3.12.
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 2. Prepare Input Data
-
-Place FASTA files in `fastas/` directory:
-
-```bash
-cp your_sequences/*.fasta fastas/
-```
-
-### 3. Run Pipeline
-
-```bash
-python run_pipeline.py
-```
-
-Or via SLURM:
-
-```bash
-cd ../scripts
-sbatch step1_dataprep_snv_generation.slurm
-```
-
-## Input Structure
-
-```
-fastas/
-├── individual_1.fasta    # Input genome sequences
-├── individual_2.fasta
-└── individual_3.fasta
-
-raw_data/                 # Raw SNP variant data
-├── snps_list.csv
-└── mutations.txt
-```
-
-## Output Structure
-
-```
-output/
-├── *.csv              # Generated SNV files
-├── *.json             # Analysis data
-└── *.html             # Visualization reports
-
-logs/
-├── *.log              # Execution logs
-└── *.txt              # Error logs
-```
-
-## Configuration
-
-Edit `config/pipeline_config.conf`:
-
-```ini
-[PATHS]
-OUTPUT_DIR = ./output
-LOG_DIR = ./logs
-
-[PARAMETERS]
-MIN_SNV = 5
-MAX_ENERGY = 10.0
-```
-
-## Module Descriptions
-
-### dataprep/
-
-- **data_loader.py** - Load and parse FASTA/JSON files
-- **snv_filter.py** - Filter and validate SNVs
-- **stats_utils.py** - Statistical analysis (Wilcoxon, etc.)
-- **plots.py** - Visualization functions
-- **html_builder.py** - Build interactive HTML reports
-- **html_generator.py** - Generate summary HTML
-- **runner.py** - Main execution orchestrator
-- **utils.py** - Helper utilities
-
-## Key Functions
-
-### run_pipeline.py
-
-Main entry point. Processes all individuals and generates outputs:
-
-```python
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt
 python run_pipeline.py --help
 ```
 
-### runner.py
-
-Core processing logic:
-
-```python
-from dataprep.runner import main
-main(base_dir="./fastas", output_base_dir="./output")
-```
-
-## Requirements
-
-- Python 3.8+
-- See `requirements.txt` for dependencies:
-  - numpy
-  - pandas
-  - matplotlib
-  - plotly
-  - biopython
-  - And others...
-
-## Troubleshooting
-
-### No FASTA files found
+## Generate individual FASTA files
 
 ```bash
-ls -la fastas/
-# Ensure .fasta files are present
+python run_pipeline.py generate --csv snv_csv/snvs.csv --output ../samples --region Short_Test
 ```
 
-### Python module import errors
+The CSV contains position, ref_allele and alt_allele. Positions are one-based. The generator deduplicates substitutions, checks reference alleles and writes one FASTA per matching change. Inspect generation.csv in the new output folder. Choose Full to include the entire reference.
+
+For Excel, replace the CSV argument with `--excel PATH --fdr THRESHOLD`. The reader uses Position, Allele1, Allele2, Minor allele and FDR. The minor allele is treated as the proposed alternative. Select a suitable threshold explicitly. Optional Excel filters are `--trait` and `--positions`. The options `--interval chrM:1000-2000` and `--exclude-snps '1555A>G'` work with either source. Preselect synonymous variants using annotations.
+
+## Run and inspect
 
 ```bash
-source .venv/bin/activate
-pip install -r requirements.txt
+python run_pipeline.py full --input ../samples --region Short_Test
+python run_pipeline.py report ../results/RUN_ID
+python run_pipeline.py analyze ../results/RUN_ID/report --summary-only
 ```
 
-### Memory issues
+Full requires the parent checkout. Report rebuilds HTML, CSV, PNG, TXT and JSON from a completed engine run. It does not update an existing archive. Open report/index.html. Each scatter point links to the construct's measurements. For CLI sequence searches run `python -m dataprep.runner PATH_TO_SEQUENCE_SEARCH_CSV QUERY`.
 
-Increase available memory or process smaller datasets.
+Both full and report include the cohort dashboard and eligible group plots automatically. Open report/_cohort/index.html to inspect distributions for all paired constructs and equally weighted sample means. The summary and group effect plots use ALT minus REF. Historical distribution reports, outlier labels and the Manhattan input use REF minus ALT.
 
-## Integration
-
-This module is the first step of the MitoFragility pipeline:
-
-1. **Step 1** ← You are here: Generate SNVs
-2. Step 2: Prepare input for Docker
-3. Step 3: Run MitoFragilityScore Docker analysis
-4. Step 4: Visualize and archive results
-
-See `../README.md` for full pipeline documentation.
-
-## Repository Info
-
-- **GitHub**: https://github.com/olegpecheneg/study
-- **Branch**: refactoring/dataprep-modularization
-- **Remote**: origin
-
-## Notes
-
-- Generated output files are excluded from git (see .gitignore)
-- Keep raw_data/ for reference but don't commit large data files
-- Logs are automatically cleaned after 30 days
+To change thresholds for a separate exploratory analysis, use python -m dataprep.run_all_analysis --help. The integrated group step uses Wilcoxon and FDR 0.05. A panel must have one substitution per sample at distinct positions. If eligibility checks fail, the cohort dashboard explains the reason.

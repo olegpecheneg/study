@@ -10,32 +10,18 @@ import plotly.graph_objects as go
 import plotly.io as pio
 
 # Импорты модулей DataPreparing
-try:
-    from .data_loader import extract_energy_data_from_master_json
-    from .stats_utils import (
-        calculate_full_distribution_stats,
-        fit_gpd_to_tail,
-        fit_gpd_to_left_tail,
-        calculate_survival_and_cdf,
-        calculate_wilcoxon_test,
-    )
-    from .plots import create_interactive_analysis_plot, create_statistics_table
-    from .html_generator import generate_html_report, save_json_results
-    from .utils import setup_logger, get_mutation_id
-    from .html_builder import generate_plotly_html_from_master_json
-except ImportError:
-    from data_loader import extract_energy_data_from_master_json
-    from stats_utils import (
-        calculate_full_distribution_stats,
-        fit_gpd_to_tail,
-        fit_gpd_to_left_tail,
-        calculate_survival_and_cdf,
-        calculate_wilcoxon_test,
-    )
-    from plots import create_interactive_analysis_plot, create_statistics_table
-    from html_generator import generate_html_report, save_json_results
-    from utils import setup_logger, get_mutation_id
-    from html_builder import generate_plotly_html_from_master_json
+from .data_loader import extract_energy_data_from_master_json
+from .stats_utils import (
+    calculate_full_distribution_stats,
+    fit_gpd_to_tail,
+    fit_gpd_to_left_tail,
+    calculate_survival_and_cdf,
+    calculate_wilcoxon_test,
+)
+from .plots import create_interactive_analysis_plot, create_statistics_table
+from .html_generator import generate_html_report, save_json_results
+from .utils import setup_logger, get_mutation_id
+from .html_builder import generate_plotly_html_from_master_json
 
 
 def extract_energy_data_from_prepared_json(prepared_data: Dict) -> Dict:

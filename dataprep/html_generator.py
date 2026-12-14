@@ -12,7 +12,7 @@ def generate_html_report(mutation_id, energy_type, data_type,
     # Исправляем: используем output_dir вместо output_path
     html_path = output_dir / f"{mutation_id}_{energy_type}_{data_type}_analysis.html"
     
-    plot_html = pio.to_html(plot_fig, full_html=False, include_plotlyjs='cdn')
+    plot_html = pio.to_html(plot_fig, full_html=False, include_plotlyjs='../../plotly.min.js' if (output_dir.parent.parent / 'plotly.min.js').exists() else True)
     table_html = pio.to_html(table_fig, full_html=False, include_plotlyjs=False)
     
     # Добавляем информацию о Wilcoxon test в отчет
@@ -93,8 +93,8 @@ def generate_html_report(mutation_id, energy_type, data_type,
     <body>
         <div class="container">
             <div class="header">
-                <h1>🧬 Анализ распределения энергий для мутации</h1>
-                <h2>Мутация: {mutation_id} | Тип энергии: {energy_type} | Данные: {data_type}</h2>
+                <h1>Анализ распределения энергий для мутации</h1>
+                <h2>Мутация: {mutation_id} | Тип энергии: {energy_type} | Данные: {data_type} (diff = REF − ALT)</h2>
                 <p>Всего точек: {len(energies)} | Дата анализа: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}</p>
             </div>
             

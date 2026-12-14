@@ -88,7 +88,9 @@ def calculate_z_score_p_value(diffs: np.ndarray):
 def calculate_anderson(energies: np.ndarray):
     # Добавляем тест нормальности anderson-darling
     normality_text = ""
-    if len(energies) <= 5000:  # anderson работает до 5000 точек
+    if len(energies) > 5000:
+        return float("nan"), "Anderson-Darling skipped (n > 5000)"
+    else:
         result = anderson(energies)
         anderson_statistic = result.statistic
         anderson_critical_values = result.critical_values

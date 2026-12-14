@@ -57,7 +57,7 @@ def get_covered_positions_from_settings(
         logger.info(f"Region from settings: {start_pos} to {end_pos}")
         
         # Генерируем все позиции в регионе
-        covered_positions = set(range(start_pos, end_pos + 1))
+        covered_positions = set(range(start_pos, end_pos))
         logger.info(f"Generated {len(covered_positions)} covered positions")
         
         return covered_positions
@@ -230,7 +230,7 @@ def _apply_single_snv_internal(
     mismatch_log: List[Dict[str, Any]] = []
     idx = position - 1
     
-    if idx >= len(original_seq):
+    if idx < 0 or idx >= len(original_seq):
         mismatch_log.append({
             'position': position,
             'original_base': None,
@@ -361,3 +361,38 @@ def process_snvs(
             logger.warning(f"Failed to apply SNV {i}: position {snv['position']}")
     
     logger.info(f"Successfully created {successful_count} out of {len(snv_df)} sequences")
+
+
+def generate_csv(csv_path: Path, output: Path, region: str, run_id: int, bounds_filter=None, exclude=()) -> None:
+    """Generate one FASTA per unique validated substitution. Keep a rejection log."""
+    root = Path(__file__).resolve().parents[1]
+    ref = SeqIO.read(root / "sequences/ref_seq/Homo_sapiens_assembly38.chrM.fasta", "fasta")
+    bounds = {"Short_Test": (10, 2000), "Full": (1, len(ref) + 1)}
+    positions = range(*bounds[region])
+    frame = pd.read_csv(csv_path)[["position", "ref_allele", "alt_allele"]].copy()
+    for col in ("ref_allele", "alt_allele"):
+        frame[col] = frame[col].str.upper()
+        if not frame[col].isin(list("ACGT")).all():
+            raise ValueError(f"Expected single bases in {col}")
+    if bounds_filter:
+        frame = frame[frame.position.between(*bounds_filter)]
+    keys = frame.position.astype(str) + frame.ref_allele + ">" + frame.alt_allele
+    frame = frame[~keys.isin(exclude)]
+    if frame.empty:
+        raise ValueError("No variants after filters")
+    output.mkdir(parents=True, exist_ok=False)
+    results = []
+    for i, row in enumerate(frame.drop_duplicates().to_dict("records")):
+        name = f"test_individual_{run_id}_snv_{i}"
+        if not isinstance(row["position"], int):
+            raise ValueError("Expected integer positions")
+        record = apply_single_snv(ref, row, output / f"{name}.csv", positions, i)
+        if record is not None:
+            record.id = name
+            SeqIO.write(record, output / f"{name}.fasta", "fasta")
+        results.append(dict(row, sample=name, written=record is not None))
+    pd.DataFrame(results).to_csv(output / "generation.csv", index=False)
+    count = sum(r["written"] for r in results)
+    print(f"Generated {count} of {len(results)} unique variants. See {output}/generation.csv")
+    if not count:
+        raise ValueError("No matching variants")

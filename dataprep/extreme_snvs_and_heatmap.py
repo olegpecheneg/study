@@ -5,6 +5,7 @@
 Тепловая карта: средние значения (без звёздочек).
 """
 
+import os
 import argparse
 import json
 import logging
@@ -193,6 +194,9 @@ def create_transition_heatmap(json_files: List[Path], output_file: Path, png=Tru
         matrix.append(row_vals)
         text_matrix.append(row_text)
 
+    if not any(len(vals) >= 3 for group in heat_data.values() for vals in group.values()):
+        logger.warning("Heatmap skipped: fewer than three variants per substitution type")
+        return
     fig = go.Figure(data=go.Heatmap(
         z=matrix,
         x=energy_types,
@@ -217,7 +221,7 @@ def create_transition_heatmap(json_files: List[Path], output_file: Path, png=Tru
 
 def save_plot(fig, path, png=True):
     path.parent.mkdir(parents=True, exist_ok=True)
-    pio.write_html(fig, str(path))
+    pio.write_html(fig, str(path), include_plotlyjs=os.environ.get("MITO_PLOTLY_JS", True))
     if png:
         try:
             pio.write_image(fig, str(path.with_suffix('.png')), scale=2)
@@ -259,18 +263,20 @@ def main():
         sys.exit(1)
 
     df_sorted = df_stats.sort_values('mean_diff')
-    top_negative = df_sorted.head(args.top)['position'].tolist()
-    top_positive = df_sorted.tail(args.top)['position'].tolist()
+    top_negative = df_sorted[df_sorted['mean_diff'] < 0].head(args.top)['position'].tolist()
+    top_positive = df_sorted[df_sorted['mean_diff'] > 0].tail(args.top)['position'].tolist()
     logger.info(f"Топ-{args.top} отрицательных: {top_negative}")
     logger.info(f"Топ-{args.top} положительных: {top_positive}")
 
-    extreme_df = pd.concat([df_sorted.head(args.top), df_sorted.tail(args.top)])
+    extreme_df = pd.concat([df_sorted[df_sorted['mean_diff'] < 0].head(args.top), df_sorted[df_sorted['mean_diff'] > 0].tail(args.top)])
     extreme_df.to_csv(out_dir / "extreme_snvs.csv", index=False)
 
-    create_bar_plot(df_stats, df_all, top_negative,
+    if top_negative:
+        create_bar_plot(df_stats, df_all, top_negative,
                     f"Топ-{args.top} SNV с наибольшим отрицательным изменением (alt – ref)",
                     out_dir / "bar_plot_negative.html", png=not args.no_png)
-    create_bar_plot(df_stats, df_all, top_positive,
+    if top_positive:
+        create_bar_plot(df_stats, df_all, top_positive,
                     f"Топ-{args.top} SNV с наибольшим положительным изменением (alt – ref)",
                     out_dir / "bar_plot_positive.html", png=not args.no_png)
 

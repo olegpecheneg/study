@@ -1,0 +1,117 @@
+"""Pair upstream results by construct ID within a center, independent of row order."""
+import csv
+import json
+import math
+from pathlib import Path
+import re
+
+import plotly.graph_objects as go
+
+ENERGIES = ("EnergyLeft", "EnergyRight", "Energy")
+
+
+def rows(path, prefix):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        table = csv.DictReader(stream, skipinitialspace=True)
+        if "ConstructID" not in (table.fieldnames or []):
+            raise ValueError(f"No ConstructID column in {path}")
+        result = {}
+        for row in table:
+            cid = row["ConstructID"]
+            key = cid.removeprefix(prefix)
+            if not key.startswith("-CGS-") or key in result:
+                raise ValueError(f"Unexpected or duplicate construct {cid} in {path}")
+            result[key] = row
+        return result
+
+
+def compare(run, reference, sample):
+    relative = f"{reference}-{sample}"
+    ref_dir = run / "Energies" / reference
+    alt_dir = run / "Energies" / relative
+    centers = sorted(ref_dir.glob("*-EF.csv"))
+    if not centers:
+        raise ValueError(f"No reference energies in {ref_dir}")
+    expected = {relative + p.name.removeprefix(reference) for p in centers}
+    if expected != {p.name for p in alt_dir.glob("*-EF.csv")}:
+        raise ValueError(f"Missing or unexpected energy files for {sample}")
+    from Bio import SeqIO
+    references = json.loads((run / "Sequences/reference_sequence_information.json").read_text())
+    path = references[reference.split("-")[1]]["Path"]
+    sequence = SeqIO.read(run / "Sequences" / path, "fasta").seq
+    variants = set()
+    substitutions = {}
+    with (run / "Sequences/Relative" / f"{sample}.csv").open() as stream:
+        for record in csv.reader(stream):
+            pos = int(record[0])
+            variants.add(pos)
+            if record[1] == "S":
+                substitutions[pos] = [sequence[pos-1], record[2]]
+    for path in centers:
+        base = relative + path.name.removeprefix(reference).removesuffix("-EF.csv")
+        ref = rows(path, reference)
+        alt = rows(alt_dir / f"{base}-EF.csv", relative)
+        details = rows(run / "Constructs" / relative / f"{base}-CF.csv", relative)
+        scores = run / "Fragility" / relative / f"{base}-FF.csv"
+        with scores.open() as stream:
+            score_rows = list(csv.DictReader(stream))
+        if len(score_rows) != len(ref) or sum(r["ContainsVariant"] == "True" for r in score_rows) != len(alt):
+            raise ValueError(f"Incomplete scores for {base}")
+        if alt.keys() != details.keys() or not alt.keys() <= ref.keys():
+            raise ValueError(f"Unmatched construct in {base}")
+        for key in sorted(alt):
+            detail = details[key]
+            starts = [int(detail[f"Arm{i}Start"]) for i in range(1, 5)]
+            windows = [detail[f"SequenceWindow{i}"] for i in range(1, 7)]
+            positions = sorted(pos for pos in variants if any(
+                start <= pos < start + len(seq) for start, seq in zip(starts, (windows[2], windows[0], windows[1], windows[3]), strict=True)))
+            pair = substitutions.get(positions[0], (None, None)) if len(positions) == 1 else (None, None)
+            for energy in ENERGIES:
+                x, y = float(ref[key][energy]), float(alt[key][energy])
+                if not math.isfinite(x) or not math.isfinite(y):
+                    raise ValueError(f"Nonfinite energy in {base}")
+                yield dict(construct_id=relative + key, individual_id=sample, energy_type=energy,
+                           ref_energy=x, alt_energy=y, center_position=int(detail["CenterPosition"]),
+                           alleles={str(k): substitutions[k] for k in positions if k in substitutions},
+                           ref_allele=pair[0], alt_allele=pair[1], variant_count=len(variants),
+                           snp=positions[0] if positions else None, positions=positions,
+                           **{f"arm{i}_start": v for i, v in enumerate(starts, 1)},
+                           **{f"sequence_window{i}": v for i, v in enumerate(windows, 1)})
+
+
+def report(run):
+    run = Path(run)
+    manifest = json.loads((run / "manifest.json").read_text())
+    reference = "SEQ-" + "-".join(manifest["reference"])
+    if not manifest["samples"] or not re.fullmatch(r"SEQ-\w+-\w+", reference):
+        raise ValueError("Invalid run manifest")
+    from .exports import export_sample, write_summary
+    from plotly.offline import get_plotlyjs
+    (run / "report").mkdir(exist_ok=True)
+    (run / "report/plotly.min.js").write_text(get_plotlyjs(), encoding="utf8")
+    summary = {}
+    totals = []
+    for sample in manifest["samples"]:
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", sample):
+            raise ValueError(f"Invalid ID {sample}")
+        points = list(compare(run, reference, sample))
+        if not points:
+            raise ValueError(f"No variant-bearing constructs for {sample} in {reference}")
+        folder = run / "report" / sample
+        folder.mkdir(parents=True, exist_ok=True)
+        totals.extend(export_sample(folder, sample, points, ENERGIES))
+        fig = go.Figure()
+        for energy in ENERGIES:
+            subset = [p for p in points if p["energy_type"] == energy]
+            fig.add_scattergl(name=energy, mode="markers", opacity=0.65,
+                              x=[p["ref_energy"] for p in subset], y=[p["alt_energy"] for p in subset],
+                              text=[p["construct_id"] for p in subset])
+        fig.update_layout(title=f"{sample} · {reference}", xaxis_title="Reference energy",
+                          yaxis_title="Sample energy", template="plotly_white")
+        fig.write_html(folder / "comparison.html", include_plotlyjs="../plotly.min.js")
+        summary[sample] = len(points) // len(ENERGIES)
+    from .aggregate_plots import aggregate
+    aggregate(run / "report", summary)
+    write_summary(run / "report", totals, ENERGIES)
+    (run / "report/summary.json").write_text(json.dumps(summary, indent=2))
+    print("Paired constructs:", summary)
